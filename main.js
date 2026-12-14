@@ -38,6 +38,9 @@ const speedSlider = document.getElementById('speed-slider');
 const speedVal = document.getElementById('speed-val');
 const toggleError = document.getElementById('toggle-error');
 const errorToggleWrap = document.getElementById('error-toggle-wrap');
+const errorToggleLabel = document.getElementById('error-toggle-label');
+const rtpcStagesEl = document.getElementById('rtpc-stages');
+const rtpcChips = document.querySelectorAll('.rtpc-chip');
 
 // Core systems
 const sound = new SoundEngine();
@@ -99,9 +102,23 @@ const simulator = new NetworkSimulator(scene3d, sound, {
   onClearLog() {
     clearLog();
   },
+  onRtpcStage(stageIdx, isBlocked) {
+    rtpcChips.forEach((chip) => {
+      const idx = Number(chip.dataset.stage);
+      chip.classList.remove('active', 'done', 'blocked');
+      if (stageIdx < 0) return;
+      if (isBlocked && idx === stageIdx) {
+        chip.classList.add('blocked');
+      } else if (idx === stageIdx) {
+        chip.classList.add('active');
+      } else if (idx < stageIdx) {
+        chip.classList.add('done');
+      }
+    });
+  },
   onComplete() {
     updatePauseButton(false, false);
-    btnSendText.textContent = 'Repetir envío';
+    btnSendText.textContent = simulator.mode === 'circuit' ? 'Repetir llamada' : 'Repetir envío';
   },
 });
 
@@ -136,12 +153,18 @@ function applyModeUI(modeKey) {
     .join('');
 
   errorToggleWrap.classList.toggle('disabled', !meta.supportsError);
+  if (errorToggleLabel && meta.errorToggleLabel) {
+    errorToggleLabel.textContent = meta.errorToggleLabel;
+  }
   if (!meta.supportsError) {
     toggleError.checked = false;
     simulator.setInjectError(false);
   }
+  if (rtpcStagesEl) {
+    rtpcStagesEl.classList.toggle('hidden', modeKey !== 'circuit');
+  }
 
-  btnSendText.textContent = 'Enviar datos';
+  btnSendText.textContent = modeKey === 'circuit' ? 'Iniciar llamada' : 'Enviar datos';
   updatePauseButton(false, false);
   simulator.setMode(modeKey);
 }
@@ -158,7 +181,7 @@ modeTabs.forEach((tab) => {
 btnSend.addEventListener('click', () => {
   sound.unlock();
   simulator.start();
-  btnSendText.textContent = 'Reiniciar envío';
+  btnSendText.textContent = simulator.mode === 'circuit' ? 'Reiniciar llamada' : 'Reiniciar envío';
   updatePauseButton(false, true);
 });
 
@@ -172,7 +195,7 @@ btnPause.addEventListener('click', () => {
 btnReset.addEventListener('click', () => {
   sound.playClick();
   simulator.reset();
-  btnSendText.textContent = 'Enviar datos';
+  btnSendText.textContent = simulator.mode === 'circuit' ? 'Iniciar llamada' : 'Enviar datos';
   updatePauseButton(false, false);
 });
 

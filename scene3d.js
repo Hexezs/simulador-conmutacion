@@ -471,6 +471,13 @@ export class NetworkScene3D {
     this.shockwaves.push({ mesh: ring, life: 0.55, maxLife: 0.55 });
   }
 
+  triggerNodeRing(nodeId, color = 0x0ea5e9) {
+    const node = this.nodes.get(nodeId);
+    if (!node) return;
+    node.bounceTimer = 0.32;
+    this.spawnShockwave(new THREE.Vector3(node.baseX, 0.08, node.baseZ), color);
+  }
+
   setNodeRole(nodeId, roleText) {
     const entry = this.labelEls.get(nodeId);
     if (entry) entry.roleEl.textContent = roleText;

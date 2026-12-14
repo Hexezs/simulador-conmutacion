@@ -12,20 +12,21 @@ import { LINK_DEFS } from './scene3d.js';
 
 export const MODE_META = {
   circuit: {
-    badge: 'CAMINO DEDICADO',
+    badge: 'RTPC · CAMINO DEDICADO',
     title: 'Conmutación de Circuitos',
     accent: '#2563EB',
     accentHex: 0x2563eb,
-    desc: 'Establece y reserva un canal exclusivo extremo a extremo antes de transmitir. Si cae una central activa durante la llamada, el circuito se corta por completo.',
-    unit: 'Flujo continuo',
-    errorCtrl: 'No en red',
-    nodeRoles: { R1: 'Central 1', R2: 'Central 2', R3: 'Central 3', R4: 'Central 4' },
-    supportsError: false,
+    desc: 'Simula una llamada RTPC completa: descolgar, discado DTMF, reserva de ruta troncal, timbre, voz bidireccional (A ↔ B) y cuelgue. Si cae una central activa, la llamada se corta.',
+    unit: 'Voz bidireccional',
+    errorCtrl: 'Bloqueo por saturación',
+    nodeRoles: { A: 'Teléfono A', B: 'Teléfono B', R1: 'CTL 1', R2: 'CTL 2', R3: 'CTL 3', R4: 'CTL 4' },
+    supportsError: true,
+    errorToggleLabel: 'Simular saturación troncal',
     legend: [
-      { color: '#2563EB', label: 'Circuito reservado' },
-      { color: '#38BDF8', label: 'Señalización (Setup / Fin)' },
-      { color: '#1D4ED8', label: 'Flujo continuo de datos' },
-      { color: '#DC2626', label: 'Falla de central (corte)' },
+      { color: '#2563EB', label: 'Circuito / Voz A→B' },
+      { color: '#06B6D4', label: 'Voz retorno B→A' },
+      { color: '#38BDF8', label: 'Señalización / Timbre' },
+      { color: '#DC2626', label: 'Saturación / Corte' },
     ],
   },
   storeForward: {
@@ -36,8 +37,9 @@ export const MODE_META = {
     desc: 'Cada router almacena el paquete completo en su buffer (0%→100%) y verifica CRC antes de reenviar. Si apagas un router, los paquetes se reenrutan dinámicamente.',
     unit: 'Paquetes var.',
     errorCtrl: 'CRC por salto',
-    nodeRoles: { R1: 'Router 1', R2: 'Router 2', R3: 'Router 3', R4: 'Router 4' },
+    nodeRoles: { A: 'Emisor', B: 'Receptor', R1: 'Router 1', R2: 'Router 2', R3: 'Router 3', R4: 'Router 4' },
     supportsError: true,
+    errorToggleLabel: 'Simular error en enlace',
     legend: [
       { color: '#D97706', label: 'Paquete / Buffer lleno' },
       { color: '#1E293B', label: 'Cabecera + CRC' },
@@ -53,8 +55,9 @@ export const MODE_META = {
     desc: 'Circuito virtual con control de errores salto a salto (ACK/REJ). Si falla un nodo activo, el CV se rompe (CLEAR) y renegocia uno nuevo por una ruta sana.',
     unit: 'Paquetes X.25',
     errorCtrl: 'ACK/REJ salto a salto',
-    nodeRoles: { R1: 'Nodo X.25', R2: 'Nodo X.25', R3: 'Nodo X.25', R4: 'Nodo X.25' },
+    nodeRoles: { A: 'Emisor', B: 'Receptor', R1: 'Nodo X.25', R2: 'Nodo X.25', R3: 'Nodo X.25', R4: 'Nodo X.25' },
     supportsError: true,
+    errorToggleLabel: 'Simular error en enlace',
     legend: [
       { color: '#059669', label: 'Paquete X.25 (LAPB+PLP)' },
       { color: '#10B981', label: 'Confirmación ACK' },
@@ -69,8 +72,9 @@ export const MODE_META = {
     desc: 'Elimina ACK salto a salto usando DLCI. Si falla un enlace o switch del PVC, descarta tramas y conmuta a un DLCI de respaldo con recuperación extremo a extremo.',
     unit: 'Tramas (DLCI)',
     errorCtrl: 'Descarte + Extremo a extremo',
-    nodeRoles: { R1: 'Switch FR', R2: 'Switch FR', R3: 'Switch FR', R4: 'Switch FR' },
+    nodeRoles: { A: 'Emisor', B: 'Receptor', R1: 'Switch FR', R2: 'Switch FR', R3: 'Switch FR', R4: 'Switch FR' },
     supportsError: true,
+    errorToggleLabel: 'Simular error en enlace',
     legend: [
       { color: '#EA580C', label: 'Trama Frame Relay' },
       { color: '#F59E0B', label: 'Circuito Virtual DLCI' },
@@ -85,8 +89,9 @@ export const MODE_META = {
     desc: 'Segmenta en celdas fijas de 53 bytes (5B VPI/VCI + 48B carga). Ante fallo de un switch ATM, realiza conmutación de protección hacia una ruta virtual sana.',
     unit: '53 B (5+48)',
     errorCtrl: 'HEC solo cabecera',
-    nodeRoles: { R1: 'Switch ATM', R2: 'Switch ATM', R3: 'Switch ATM', R4: 'Switch ATM' },
+    nodeRoles: { A: 'Emisor', B: 'Receptor', R1: 'Switch ATM', R2: 'Switch ATM', R3: 'Switch ATM', R4: 'Switch ATM' },
     supportsError: true,
+    errorToggleLabel: 'Simular error en enlace',
     legend: [
       { color: '#7C3AED', label: 'Celda ATM (48B carga)' },
       { color: '#312E81', label: 'Cabecera 5B (VPI/VCI)' },
@@ -364,6 +369,7 @@ export class NetworkSimulator {
     this.state = {};
     this.scene3d.resetVisuals();
     this.cb.onPhase?.('Listo para transmitir', 'idle');
+    this.cb.onRtpcStage?.(-1, false);
     this.cb.onMetrics?.({ timeMs: 0, deliveredText: '0%' });
     this.cb.onClearLog?.();
   }
@@ -477,28 +483,98 @@ export class NetworkSimulator {
   }
 
   // =========================================================================
-  // 1. CONMUTACIÓN DE CIRCUITOS
+  // 1. CONMUTACIÓN DE CIRCUITOS (Llamada RTPC completa + Saturación)
   // =========================================================================
   _startCircuit(path) {
     const blue = 0x2563eb;
-    const cyan = 0x0ea5e9;
+    const cyan = 0x06b6d4;
+    const sky = 0x38bdf8;
+    const firstCtl = path[1];
     path.forEach((n) => this.activeNodes.add(n));
 
-    this.cb.onPhase?.(`Fase 1/3: Estableciendo circuito (${path.join('→')})...`, 'running');
-    this._log(`Host A envía señal CALL SETUP por ruta disponible ${path.join('→')}.`);
-    this.sound.playSetup();
+    // STAGE 0: Descolgar y tono de marcado
+    this.cb.onRtpcStage?.(0, false);
+    this.cb.onPhase?.('01 · Descolgar auricular y tono de línea', 'running');
+    this._log('Teléfono A descuelga. El bucle local solicita tono de marcado a ' + firstCtl + '.');
     this.scene3d.setNodeAccent('A', blue, 0.5);
-    this.scene3d.setNodeStatus('A', 'CALL SETUP', 'ok');
+    this.scene3d.setNodeStatus('A', 'DESCOLGADO ☎', 'ok');
+    this.sound.playDialTone();
 
-    const sendSetupHop = (idx) => {
+    // STAGE 1: Discado DTMF y señalización hacia CTL A
+    this._schedule(0.55, () => {
+      this.cb.onRtpcStage?.(1, false);
+      this.cb.onPhase?.('02 · Discado DTMF y análisis de dirección', 'running');
+      this._log('Teléfono A envía dígitos DTMF hacia ' + firstCtl + ' para localizar a Teléfono B.');
+      this.scene3d.setNodeStatus('A', 'DISCANDO DTMF', 'ok');
+      this.sound.playDTMFSequence();
+
+      this._move({
+        kind: 'signal',
+        color: sky,
+        from: 'A',
+        to: firstCtl,
+        duration: 0.65,
+        onArrive: () => {
+          this.scene3d.setLinkState('A', firstCtl, {
+            color: blue,
+            emissive: blue,
+            glow: 0.22,
+            opacity: 0.95,
+            scale: 1.4,
+          });
+          this.scene3d.setNodeAccent(firstCtl, blue, 0.5);
+          this.scene3d.setNodeStatus(firstCtl, 'ANALIZANDO', 'ok');
+
+          // STAGE 2: Selección de ruta y verificación de saturación troncal
+          this._schedule(0.35, () => {
+            this.cb.onRtpcStage?.(2, this.injectError);
+
+            if (this.injectError) {
+              // TRUNK SATURATION -> CALL BLOCKED!
+              this.cb.onPhase?.('Llamada bloqueada · Red troncal saturada', 'error');
+              this._log(`¡Red troncal saturada en ${firstCtl}! No hay canales libres hacia Teléfono B.`, 'err');
+              this.scene3d.setNodeAccent(firstCtl, 0xdc2626, 0.55);
+              this.scene3d.setNodeStatus(firstCtl, 'SATURADO ✕', 'err');
+              this.scene3d.triggerNodeRing(firstCtl, 0xdc2626);
+              this.sound.playBusyTone();
+
+              this._move({
+                kind: 'ack',
+                color: 0xdc2626,
+                from: firstCtl,
+                to: 'A',
+                duration: 0.55,
+                onArrive: () => {
+                  this.scene3d.setLinkState('A', firstCtl, { color: 0xcbd5e1, glow: 0, opacity: 0.72, scale: 1 });
+                  this.scene3d.setNodeAccent('A', 0xdc2626, 0.5);
+                  this.scene3d.setNodeStatus('A', 'TONO OCUPADO', 'err');
+                  this._log('Teléfono A recibe tono de ocupado. Llamada rechazada por falta de circuito.', 'err');
+                  this.running = false;
+                  this.activeNodes.clear();
+                  this.cb.onComplete?.();
+                },
+              });
+              return;
+            }
+
+            this.cb.onPhase?.(`03 · Reservando circuito troncal (${path.join('→')})`, 'running');
+            this._log(`${firstCtl} reserva canal troncal exclusivo por ruta ${path.join('→')}.`);
+            this.scene3d.setNodeStatus(firstCtl, 'RESERVADO', 'ok');
+            reserveHop(1);
+          });
+        },
+      });
+    });
+
+    const reserveHop = (idx) => {
       const from = path[idx];
       const to = path[idx + 1];
       this._move({
         kind: 'signal',
-        color: cyan,
+        color: sky,
         from,
         to,
-        duration: 0.65,
+        duration: 0.55,
         onArrive: () => {
           this.scene3d.setLinkState(from, to, {
             color: blue,
@@ -508,21 +584,41 @@ export class NetworkSimulator {
             scale: 1.5,
           });
           this.scene3d.setNodeAccent(to, blue, 0.5);
-          this.scene3d.setNodeStatus(to, to === 'B' ? 'ACEPTADO' : 'RESERVADO', 'ok');
           this.sound.playForward();
 
           if (idx + 1 < path.length - 1) {
-            this._log(`${to} reserva ancho de banda exclusivo hacia ${path[idx + 2]}.`);
-            sendSetupHop(idx + 1);
+            this.scene3d.setNodeStatus(to, 'RESERVADO', 'ok');
+            this._log(`${to} conmuta su matriz hacia ${path[idx + 2]}.`);
+            reserveHop(idx + 1);
           } else {
-            this._log('Host B acepta la llamada. Confirmando circuito...', 'ok');
-            sendAcceptHop(path.length - 1);
+            startRinging();
           }
         },
       });
     };
 
-    const sendAcceptHop = (idx) => {
+    // STAGE 3: Timbre en Teléfono B y respuesta
+    const startRinging = () => {
+      this.cb.onRtpcStage?.(3, false);
+      this.cb.onPhase?.('04 · Timbre en Teléfono B (esperando respuesta)', 'running');
+      this._log('Central de destino activa el timbre en Teléfono B; Teléfono A oye tono de llamada.');
+      this.scene3d.setNodeStatus('B', 'TIMBRANDO ☎', 'storing');
+      this.scene3d.triggerNodeRing('B', 0x0ea5e9);
+      this.sound.playRingback();
+
+      this._schedule(0.45, () => {
+        this.scene3d.triggerNodeRing('B', 0x0ea5e9);
+      });
+
+      this._schedule(0.95, () => {
+        this.scene3d.setNodeAccent('B', 0x059669, 0.55);
+        this.scene3d.setNodeStatus('B', 'CONTESTÓ ✓', 'ok');
+        this._log('Teléfono B descuelga y contesta. Confirmando circuito dedicado...', 'ok');
+        sendAnswerHop(path.length - 1);
+      });
+    };
+
+    const sendAnswerHop = (idx) => {
       const from = path[idx];
       const to = path[idx - 1];
       this._move({
@@ -530,60 +626,85 @@ export class NetworkSimulator {
         color: 0x059669,
         from,
         to,
-        duration: 0.45,
+        duration: 0.38,
         onArrive: () => {
-          if (idx - 1 > 0) {
-            sendAcceptHop(idx - 1);
-          } else {
-            startDataStream();
-          }
+          if (idx - 1 > 0) sendAnswerHop(idx - 1);
+          else startConversation();
         },
       });
     };
 
-    const startDataStream = () => {
-      this.cb.onPhase?.('Fase 2/3: Transferencia continua sin buffering', 'running');
-      this._log(`Circuito establecido (${path.join('→')}). Flujo continuo activo.`, 'ok');
-      this.scene3d.setNodeStatus('A', 'TRANSMITIENDO', 'ok');
+    // STAGE 4: Conversación bidireccional (Voz A <-> B simultánea)
+    const startConversation = () => {
+      this.cb.onRtpcStage?.(4, false);
+      this.cb.onPhase?.('05 · Conversación: voz bidireccional (A ↔ B)', 'running');
+      this._log(`Circuito dedicado activo (${path.join('→')}). Voz en ambos sentidos sin buffering.`, 'ok');
+      this.scene3d.setNodeStatus('A', 'VOZ A → B', 'ok');
       path.slice(1, -1).forEach((mid) => this.scene3d.setNodeStatus(mid, 'PASO DIRECTO', 'ok'));
-      this.scene3d.setNodeStatus('B', 'RECIBIENDO', 'ok');
+      this.scene3d.setNodeStatus('B', 'VOZ B → A', 'ok');
 
-      const totalPulses = 10;
+      const pairs = 6;
+      const totalPulses = pairs * 2;
       let arrived = 0;
 
-      for (let i = 0; i < totalPulses; i++) {
-        this._schedule(i * 0.28, () => {
-          if (i % 2 === 0) this.sound.playDataPulse();
-          const glide = (hopIdx) => {
-            this._move({
-              kind: 'stream',
-              color: 0x1d4ed8,
-              from: path[hopIdx],
-              to: path[hopIdx + 1],
-              duration: 0.42,
-              onArrive: () => {
-                if (hopIdx + 1 < path.length - 1) {
-                  glide(hopIdx + 1);
-                } else {
-                  arrived++;
-                  const pct = Math.round((arrived / totalPulses) * 100);
-                  this.cb.onMetrics?.({ timeMs: this.simTimeMs, deliveredText: `${pct}%` });
-                  if (arrived === totalPulses) {
-                    startTeardown();
-                  }
-                }
-              },
-            });
-          };
-          glide(0);
+      const onPulseDone = () => {
+        arrived++;
+        const pct = Math.round((arrived / totalPulses) * 100);
+        this.cb.onMetrics?.({ timeMs: this.simTimeMs, deliveredText: `${pct}%` });
+        if (arrived === totalPulses) {
+          startHangup();
+        }
+      };
+
+      const glideForward = (hopIdx) => {
+        this._move({
+          kind: 'stream',
+          color: 0x1d4ed8,
+          from: path[hopIdx],
+          to: path[hopIdx + 1],
+          duration: 0.4,
+          yOffset: 0.1,
+          onArrive: () => {
+            if (hopIdx + 1 < path.length - 1) glideForward(hopIdx + 1);
+            else onPulseDone();
+          },
+        });
+      };
+
+      const glideReturn = (hopIdx) => {
+        this._move({
+          kind: 'stream',
+          color: cyan,
+          from: path[hopIdx],
+          to: path[hopIdx - 1],
+          duration: 0.4,
+          yOffset: -0.1,
+          onArrive: () => {
+            if (hopIdx - 1 > 0) glideReturn(hopIdx - 1);
+            else onPulseDone();
+          },
+        });
+      };
+
+      for (let i = 0; i < pairs; i++) {
+        this._schedule(i * 0.46, () => {
+          if (i % 2 === 0) this.sound.playVoicePulse(false);
+          glideForward(0);
+        });
+        this._schedule(i * 0.46 + 0.22, () => {
+          if (i % 2 === 1) this.sound.playVoicePulse(true);
+          glideReturn(path.length - 1);
         });
       }
     };
 
-    const startTeardown = () => {
-      this.cb.onPhase?.('Fase 3/3: Liberando circuito (Teardown)...', 'running');
-      this._log('Transferencia completa. Enviando señal de desconexión.');
-      this.sound.playTeardown();
+    // STAGE 5: Cuelgue y liberación de recursos
+    const startHangup = () => {
+      this.cb.onRtpcStage?.(5, false);
+      this.cb.onPhase?.('06 · Cuelgue y liberación de matrices', 'running');
+      this._log('Fin de la conversación. Teléfono A cuelga y libera el circuito dedicado.');
+      this.scene3d.setNodeStatus('A', 'COLGANDO', 'off');
+      this.sound.playHangup();
 
       const releaseHop = (idx) => {
         const from = path[idx];
@@ -593,7 +714,7 @@ export class NetworkSimulator {
           color: 0x64748b,
           from,
           to,
-          duration: 0.48,
+          duration: 0.45,
           onArrive: () => {
             this.scene3d.setLinkState(from, to, { color: 0xcbd5e1, glow: 0, opacity: 0.72, scale: 1 });
             this.scene3d.setNodeAccent(from, 0x94a3b8, 0.12);
@@ -602,17 +723,15 @@ export class NetworkSimulator {
               releaseHop(idx + 1);
             } else {
               this.scene3d.setNodeAccent(to, 0x059669, 0.45);
-              this.scene3d.setNodeStatus(to, 'COMPLETADO', 'ok');
-              this._log('Circuito físico liberado y disponible para otros usuarios.', 'ok');
-              this._finish('Circuito liberado · 100% entregado');
+              this.scene3d.setNodeStatus(to, 'LIBERADO ✓', 'ok');
+              this._log('Matrices desconectadas. Recursos troncales libres para nuevas llamadas.', 'ok');
+              this._finish('Llamada finalizada · Circuito liberado');
             }
           },
         });
       };
       releaseHop(0);
     };
-
-    sendSetupHop(0);
   }
 
   // =========================================================================

@@ -130,4 +130,60 @@ export class SoundEngine {
     this._tone({ freq: 210, endFreq: 85, duration: 0.32, type: 'square', gain: 0.18, delay: 0.05 });
     this._tone({ freq: 165, endFreq: 110, duration: 0.22, type: 'triangle', gain: 0.36, delay: 0.24 });
   }
+
+  // --- RTPC Real Telephone Tones (ITU-T / Dual-Tone) ---
+  playDialTone() {
+    // 350 Hz + 440 Hz soft line dial tone
+    this._tone({ freq: 350, duration: 0.44, type: 'sine', gain: 0.22, delay: 0 });
+    this._tone({ freq: 440, duration: 0.44, type: 'sine', gain: 0.22, delay: 0 });
+  }
+
+  playDTMFSequence() {
+    // Authentic dual-tone DTMF digits: 1, 5, 8, 0
+    const digits = [
+      [697, 1209],
+      [770, 1336],
+      [852, 1336],
+      [941, 1336],
+    ];
+    digits.forEach(([f1, f2], i) => {
+      const d = i * 0.11;
+      this._tone({ freq: f1, duration: 0.075, type: 'sine', gain: 0.2, delay: d });
+      this._tone({ freq: f2, duration: 0.075, type: 'sine', gain: 0.2, delay: d });
+    });
+  }
+
+  playRingback() {
+    // 440 Hz + 480 Hz soft telephone ringing tone (two brief rings)
+    [0, 0.42].forEach((offset) => {
+      this._tone({ freq: 440, duration: 0.28, type: 'sine', gain: 0.22, delay: offset });
+      this._tone({ freq: 480, duration: 0.28, type: 'sine', gain: 0.22, delay: offset });
+    });
+  }
+
+  playBusyTone() {
+    // 480 Hz + 620 Hz repeating busy/congestion signal
+    [0, 0.28, 0.56].forEach((offset) => {
+      this._tone({ freq: 480, duration: 0.17, type: 'sine', gain: 0.24, delay: offset });
+      this._tone({ freq: 620, duration: 0.17, type: 'sine', gain: 0.24, delay: offset });
+    });
+  }
+
+  playVoicePulse(isReturn = false) {
+    // Warm alternating harmonic pulses for bidirectional A <-> B voice
+    this._tone({
+      freq: isReturn ? 523.25 : 440,
+      endFreq: isReturn ? 587.33 : 493.88,
+      duration: 0.085,
+      type: 'sine',
+      gain: 0.16,
+    });
+  }
+
+  playHangup() {
+    // Crisp hook click + gentle release cadence
+    this._tone({ freq: 520, endFreq: 260, duration: 0.07, type: 'triangle', gain: 0.26, delay: 0 });
+    this._tone({ freq: 392, duration: 0.18, type: 'sine', gain: 0.22, delay: 0.08 });
+    this._tone({ freq: 293.66, duration: 0.24, type: 'sine', gain: 0.2, delay: 0.18 });
+  }
 }

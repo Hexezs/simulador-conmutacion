@@ -108,6 +108,16 @@
         </div>
       </div>
 
+      <!-- RTPC Call Stages (visible only in Circuitos mode) -->
+      <div class="rtpc-stages" id="rtpc-stages">
+        <span class="rtpc-chip" data-stage="0">1. Línea</span>
+        <span class="rtpc-chip" data-stage="1">2. DTMF</span>
+        <span class="rtpc-chip" data-stage="2">3. Reserva</span>
+        <span class="rtpc-chip" data-stage="3">4. Timbre</span>
+        <span class="rtpc-chip" data-stage="4">5. Voz A↔B</span>
+        <span class="rtpc-chip" data-stage="5">6. Cuelgue</span>
+      </div>
+
       <!-- Telemetry Grid -->
       <div class="metrics-grid">
         <div class="metric-card">
@@ -178,12 +188,12 @@
 
     <div class="dock-divider" id="error-divider"></div>
 
-    <label class="toggle-control" id="error-toggle-wrap" title="Simular corrupción de bit en el enlace central">
+    <label class="toggle-control" id="error-toggle-wrap" title="Simular saturación troncal o error de transmisión">
       <input type="checkbox" id="toggle-error" />
       <span class="toggle-track">
         <span class="toggle-thumb"></span>
       </span>
-      <span class="toggle-label">Simular error en enlace</span>
+      <span class="toggle-label" id="error-toggle-label">Simular saturación troncal</span>
     </label>
   </footer>
 
