@@ -34,6 +34,12 @@ export class NetworkScene3D {
     this.nodes = new Map();
     this.links = new Map();
     this.particles = [];
+    this.shockwaves = [];
+    this.clickableMeshes = [];
+    this.onNodeClick = null;
+    this.raycaster = new THREE.Raycaster();
+    this.pointer = new THREE.Vector2();
+    this._pointerDownPos = { x: 0, y: 0 };
     this.defaultCamPos = new THREE.Vector3(2.1, 11.4, 16.8);
     this.defaultTarget = new THREE.Vector3(2.1, 0.2, 0.2);
 
@@ -42,6 +48,7 @@ export class NetworkScene3D {
     this._initFloor();
     this._buildTopology();
     this._initLabels();
+    this._initInteraction();
 
     window.addEventListener('resize', () => this.onResize());
   }
@@ -166,6 +173,7 @@ export class NetworkScene3D {
 
       let bufferFillMesh = null;
       let bufferContainer = null;
+      let chassisMat = whiteMat;
 
       if (def.type === 'host') {
         // Minimalist pedestal + sleek screen/terminal
@@ -198,27 +206,34 @@ export class NetworkScene3D {
         screen.position.set(0, 0.82, 0.41);
         group.add(screen);
       } else {
-        // Minimalist Router / Switch node
+        // Minimalist Router / Switch node (individually toggleable)
+        chassisMat = whiteMat.clone();
         const base = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.94, 0.24, 32), softSlateMat);
         base.position.y = 0.12;
         base.castShadow = true;
         base.receiveShadow = true;
+        base.userData.nodeId = def.id;
         group.add(base);
 
-        const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.66, 1.18), whiteMat);
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.66, 1.18), chassisMat);
         chassis.position.y = 0.57;
         chassis.castShadow = true;
         chassis.receiveShadow = true;
+        chassis.userData.nodeId = def.id;
         group.add(chassis);
 
         const cap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.08, 0.92), softSlateMat);
         cap.position.y = 0.94;
         cap.castShadow = true;
+        cap.userData.nodeId = def.id;
         group.add(cap);
 
         const ring = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.08, 1.24), ringMat);
         ring.position.y = 0.58;
+        ring.userData.nodeId = def.id;
         group.add(ring);
+
+        this.clickableMeshes.push(base, chassis, cap, ring);
 
         // 3D Vertical Buffer Gauge above router (hidden when 0)
         bufferContainer = new THREE.Group();
@@ -260,8 +275,15 @@ export class NetworkScene3D {
         def,
         group,
         ringMat,
+        chassisMat,
         bufferContainer,
         bufferFillMesh,
+        baseX: def.pos[0],
+        baseZ: def.pos[2],
+        targetY: 0,
+        offline: false,
+        shakeTimer: 0,
+        bounceTimer: 0,
         anchorPos: new THREE.Vector3(def.pos[0], 0.58, def.pos[2]),
         labelPos: new THREE.Vector3(def.pos[0], def.type === 'host' ? 1.55 : 1.45, def.pos[2]),
         pulseTimer: 0,
@@ -314,20 +336,139 @@ export class NetworkScene3D {
     Object.values(NODE_DEFS).forEach((def) => {
       const el = document.createElement('div');
       el.className = 'node-label';
+      const isSwitchable = def.type === 'router';
       el.innerHTML = `
         <span class="node-status-tag"></span>
-        <div class="node-pill">
+        <div class="node-pill ${isSwitchable ? 'interactive' : ''}" ${isSwitchable ? 'title="Clic para apagar o encender este nodo"' : ''}>
+          ${isSwitchable ? '<span class="power-dot"></span>' : ''}
           <span>${def.label}</span>
           <span class="node-role">${def.role}</span>
         </div>
       `;
+      if (isSwitchable) {
+        const pill = el.querySelector('.node-pill');
+        pill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.onNodeClick?.(def.id);
+        });
+      }
       this.labelsLayer.appendChild(el);
       this.labelEls.set(def.id, {
         root: el,
+        pillEl: el.querySelector('.node-pill'),
         roleEl: el.querySelector('.node-role'),
         statusEl: el.querySelector('.node-status-tag'),
       });
     });
+  }
+
+  _initInteraction() {
+    const dom = this.renderer.domElement;
+
+    const getHitNode = (event) => {
+      const rect = dom.getBoundingClientRect();
+      this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const hits = this.raycaster.intersectObjects(this.clickableMeshes, false);
+      return hits.length > 0 ? hits[0].object.userData.nodeId : null;
+    };
+
+    dom.addEventListener('pointerdown', (e) => {
+      this._pointerDownPos = { x: e.clientX, y: e.clientY };
+    });
+
+    dom.addEventListener('pointermove', (e) => {
+      const hitId = getHitNode(e);
+      dom.style.cursor = hitId ? 'pointer' : 'grab';
+    });
+
+    dom.addEventListener('pointerup', (e) => {
+      const dx = e.clientX - this._pointerDownPos.x;
+      const dy = e.clientY - this._pointerDownPos.y;
+      if (Math.hypot(dx, dy) > 6) return; // Was an orbit drag, not a click
+      const hitId = getHitNode(e);
+      if (hitId) {
+        this.onNodeClick?.(hitId);
+      }
+    });
+  }
+
+  setNodeOffline(nodeId, offline, isCrash = false) {
+    const node = this.nodes.get(nodeId);
+    const labelEntry = this.labelEls.get(nodeId);
+    if (!node) return;
+
+    node.offline = offline;
+    if (labelEntry?.pillEl) {
+      labelEntry.pillEl.classList.toggle('offline', offline);
+    }
+
+    if (offline) {
+      node.targetY = -0.11;
+      this.setNodeBuffer(nodeId, 0);
+      node.chassisMat.color.setHex(isCrash ? 0x94a3b8 : 0xcbd5e1);
+      node.chassisMat.roughness = 0.78;
+      this.setNodeAccent(nodeId, isCrash ? 0xdc2626 : 0x64748b, isCrash ? 0.35 : 0.05);
+      this.setNodeStatus(nodeId, isCrash ? 'FALLO · OFF' : 'APAGADO', isCrash ? 'err' : 'off');
+
+      if (isCrash) {
+        node.shakeTimer = 0.42;
+        this.spawnBurst(node.anchorPos, 0xdc2626);
+        this.spawnShockwave(new THREE.Vector3(node.baseX, 0.06, node.baseZ), 0xdc2626);
+      }
+    } else {
+      node.targetY = 0;
+      node.bounceTimer = 0.28;
+      node.chassisMat.color.setHex(0xffffff);
+      node.chassisMat.roughness = 0.35;
+      this.setNodeAccent(nodeId, 0x059669, 0.35);
+      this.setNodeStatus(nodeId, 'ENCENDIDO', 'ok');
+      setTimeout(() => {
+        if (!node.offline && labelEntry?.statusEl.textContent === 'ENCENDIDO') {
+          this.setNodeStatus(nodeId, '');
+          this.setNodeAccent(nodeId, 0x94a3b8, 0.12);
+        }
+      }, 900);
+    }
+
+    this._refreshLinksForOfflineNodes();
+  }
+
+  _refreshLinksForOfflineNodes() {
+    this.links.forEach((l) => {
+      const aOff = this.nodes.get(l.a)?.offline;
+      const bOff = this.nodes.get(l.b)?.offline;
+      if (aOff || bOff) {
+        l.mat.color.setHex(0xdbe3ee);
+        l.mat.emissive.setHex(0x000000);
+        l.mat.emissiveIntensity = 0;
+        l.mat.opacity = 0.2;
+        l.mesh.scale.set(0.7, 1, 0.7);
+        l.glowMat.opacity = 0;
+      } else if (l.mat.opacity < 0.5) {
+        l.mat.color.setHex(0xcbd5e1);
+        l.mat.opacity = 0.72;
+        l.mesh.scale.set(1, 1, 1);
+      }
+    });
+  }
+
+  spawnShockwave(position, color = 0xdc2626) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.62, 36),
+      new THREE.MeshBasicMaterial({
+        color,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.copy(position);
+    this.entitiesGroup.add(ring);
+    this.shockwaves.push({ mesh: ring, life: 0.55, maxLife: 0.55 });
   }
 
   setNodeRole(nodeId, roleText) {
@@ -384,9 +525,14 @@ export class NetworkScene3D {
 
   resetVisuals() {
     this.nodes.forEach((n, id) => {
-      this.setNodeAccent(id, 0x94a3b8, 0.12);
       this.setNodeBuffer(id, 0);
-      this.setNodeStatus(id, '');
+      if (n.offline) {
+        this.setNodeAccent(id, 0x64748b, 0.05);
+        this.setNodeStatus(id, 'APAGADO', 'off');
+      } else {
+        this.setNodeAccent(id, 0x94a3b8, 0.12);
+        this.setNodeStatus(id, '');
+      }
     });
     this.links.forEach((l) => {
       l.mat.color.setHex(0xcbd5e1);
@@ -396,6 +542,7 @@ export class NetworkScene3D {
       l.mesh.scale.set(1, 1, 1);
       l.glowMat.opacity = 0;
     });
+    this._refreshLinksForOfflineNodes();
     this.clearEntities();
   }
 
@@ -405,6 +552,7 @@ export class NetworkScene3D {
       this.entitiesGroup.remove(child);
     }
     this.particles = [];
+    this.shockwaves = [];
   }
 
   getNodePosition(id) {
@@ -596,16 +744,57 @@ export class NetworkScene3D {
   }
 
   render(dt) {
+    const safeDt = Math.min(dt, 0.05);
+
+    // Animate node power sink / bounce / crash shake
+    this.nodes.forEach((node) => {
+      node.group.position.y += (node.targetY - node.group.position.y) * Math.min(1, safeDt * 12);
+
+      if (node.shakeTimer > 0) {
+        node.shakeTimer = Math.max(0, node.shakeTimer - safeDt);
+        const amp = (node.shakeTimer / 0.42) * 0.16;
+        node.group.position.x = node.baseX + (Math.random() - 0.5) * 2 * amp;
+        node.group.position.z = node.baseZ + (Math.random() - 0.5) * 2 * amp;
+      } else {
+        node.group.position.x = node.baseX;
+        node.group.position.z = node.baseZ;
+      }
+
+      if (node.bounceTimer > 0) {
+        node.bounceTimer = Math.max(0, node.bounceTimer - safeDt);
+        const t = 1 - node.bounceTimer / 0.28;
+        const s = 1 + Math.sin(t * Math.PI) * 0.08;
+        node.group.scale.set(s, s, s);
+      } else {
+        node.group.scale.set(1, 1, 1);
+      }
+    });
+
+    // Update shockwaves
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= safeDt;
+      if (sw.life <= 0) {
+        this.removeEntityMesh(sw.mesh);
+        this.shockwaves.splice(i, 1);
+      } else {
+        const p = 1 - sw.life / sw.maxLife;
+        const scale = 1 + p * 3.8;
+        sw.mesh.scale.set(scale, scale, 1);
+        sw.mesh.material.opacity = (1 - p) * 0.8;
+      }
+    }
+
     // Update burst particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
-      p.life -= dt;
+      p.life -= safeDt;
       if (p.life <= 0) {
         this.removeEntityMesh(p.mesh);
         this.particles.splice(i, 1);
       } else {
-        p.vel.y -= 5.2 * dt;
-        p.mesh.position.addScaledVector(p.vel, dt);
+        p.vel.y -= 5.2 * safeDt;
+        p.mesh.position.addScaledVector(p.vel, safeDt);
         p.mesh.material.opacity = p.life / p.maxLife;
         const s = 0.5 + 0.5 * (p.life / p.maxLife);
         p.mesh.scale.setScalar(s);

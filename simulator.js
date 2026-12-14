@@ -1,6 +1,8 @@
+import { LINK_DEFS } from './scene3d.js';
+
 /**
  * Network Switching Simulator Engine
- * Supports 5 interactive modes:
+ * Supports 5 interactive modes with dynamic routing & live node power-off / crash handling:
  *  - circuit      (Conmutación de Circuitos)
  *  - storeForward (Entramado Store and Forward)
  *  - x25          (Conmutación de Paquetes X.25)
@@ -14,7 +16,7 @@ export const MODE_META = {
     title: 'Conmutación de Circuitos',
     accent: '#2563EB',
     accentHex: 0x2563eb,
-    desc: 'Establece y reserva un canal exclusivo extremo a extremo antes de transmitir. Los datos fluyen de forma continua sin almacenamiento en los nodos intermedios.',
+    desc: 'Establece y reserva un canal exclusivo extremo a extremo antes de transmitir. Si cae una central activa durante la llamada, el circuito se corta por completo.',
     unit: 'Flujo continuo',
     errorCtrl: 'No en red',
     nodeRoles: { R1: 'Central 1', R2: 'Central 2', R3: 'Central 3', R4: 'Central 4' },
@@ -23,6 +25,7 @@ export const MODE_META = {
       { color: '#2563EB', label: 'Circuito reservado' },
       { color: '#38BDF8', label: 'Señalización (Setup / Fin)' },
       { color: '#1D4ED8', label: 'Flujo continuo de datos' },
+      { color: '#DC2626', label: 'Falla de central (corte)' },
     ],
   },
   storeForward: {
@@ -30,7 +33,7 @@ export const MODE_META = {
     title: 'Entramado Store & Forward',
     accent: '#D97706',
     accentHex: 0xd97706,
-    desc: 'Cada router recibe y almacena el paquete completo en su buffer (0%→100%), verifica integridad (CRC) y solo entonces lo reenvía por el siguiente enlace.',
+    desc: 'Cada router almacena el paquete completo en su buffer (0%→100%) y verifica CRC antes de reenviar. Si apagas un router, los paquetes se reenrutan dinámicamente.',
     unit: 'Paquetes var.',
     errorCtrl: 'CRC por salto',
     nodeRoles: { R1: 'Router 1', R2: 'Router 2', R3: 'Router 3', R4: 'Router 4' },
@@ -39,7 +42,7 @@ export const MODE_META = {
       { color: '#D97706', label: 'Paquete / Buffer lleno' },
       { color: '#1E293B', label: 'Cabecera + CRC' },
       { color: '#059669', label: 'Verificado OK' },
-      { color: '#DC2626', label: 'Error CRC / Descarte' },
+      { color: '#DC2626', label: 'Error / Router caído' },
     ],
   },
   x25: {
@@ -47,7 +50,7 @@ export const MODE_META = {
     title: 'Conmutación X.25',
     accent: '#059669',
     accentHex: 0x059669,
-    desc: 'Orientado a circuito virtual con estricto control de errores y flujo salto a salto (LAPB/PLP). Cada nodo confirma con ACK y retransmite localmente si hay error.',
+    desc: 'Circuito virtual con control de errores salto a salto (ACK/REJ). Si falla un nodo activo, el CV se rompe (CLEAR) y renegocia uno nuevo por una ruta sana.',
     unit: 'Paquetes X.25',
     errorCtrl: 'ACK/REJ salto a salto',
     nodeRoles: { R1: 'Nodo X.25', R2: 'Nodo X.25', R3: 'Nodo X.25', R4: 'Nodo X.25' },
@@ -55,7 +58,7 @@ export const MODE_META = {
     legend: [
       { color: '#059669', label: 'Paquete X.25 (LAPB+PLP)' },
       { color: '#10B981', label: 'Confirmación ACK' },
-      { color: '#DC2626', label: 'Error → REJ y retransmisión' },
+      { color: '#DC2626', label: 'REJ / Caída de CV' },
     ],
   },
   frameRelay: {
@@ -63,7 +66,7 @@ export const MODE_META = {
     title: 'Frame Relay (DLCI)',
     accent: '#EA580C',
     accentHex: 0xea580c,
-    desc: 'Elimina los ACK salto a salto de X.25 para reducir latencia. Usa circuitos virtuales DLCI; si una trama llega dañada, el nodo simplemente la descarta y los extremos recuperan.',
+    desc: 'Elimina ACK salto a salto usando DLCI. Si falla un enlace o switch del PVC, descarta tramas y conmuta a un DLCI de respaldo con recuperación extremo a extremo.',
     unit: 'Tramas (DLCI)',
     errorCtrl: 'Descarte + Extremo a extremo',
     nodeRoles: { R1: 'Switch FR', R2: 'Switch FR', R3: 'Switch FR', R4: 'Switch FR' },
@@ -71,7 +74,7 @@ export const MODE_META = {
     legend: [
       { color: '#EA580C', label: 'Trama Frame Relay' },
       { color: '#F59E0B', label: 'Circuito Virtual DLCI' },
-      { color: '#DC2626', label: 'Fallo FCS → Descarte silencioso' },
+      { color: '#DC2626', label: 'Descarte / Fallo PVC' },
     ],
   },
   atm: {
@@ -79,7 +82,7 @@ export const MODE_META = {
     title: 'Conmutación de Celdas ATM',
     accent: '#7C3AED',
     accentHex: 0x7c3aed,
-    desc: 'Segmenta la información en celdas uniformes de 53 bytes (5B cabecera VPI/VCI + 48B carga). Permite conmutación por hardware ultrarrápida, determinista y multiplexada.',
+    desc: 'Segmenta en celdas fijas de 53 bytes (5B VPI/VCI + 48B carga). Ante fallo de un switch ATM, realiza conmutación de protección hacia una ruta virtual sana.',
     unit: '53 B (5+48)',
     errorCtrl: 'HEC solo cabecera',
     nodeRoles: { R1: 'Switch ATM', R2: 'Switch ATM', R3: 'Switch ATM', R4: 'Switch ATM' },
@@ -91,6 +94,15 @@ export const MODE_META = {
     ],
   },
 };
+
+// Build adjacency map from LINK_DEFS
+const ADJACENCY = {};
+LINK_DEFS.forEach(([a, b]) => {
+  if (!ADJACENCY[a]) ADJACENCY[a] = [];
+  if (!ADJACENCY[b]) ADJACENCY[b] = [];
+  ADJACENCY[a].push(b);
+  ADJACENCY[b].push(a);
+});
 
 export class NetworkSimulator {
   constructor(scene3d, sound, callbacks = {}) {
@@ -105,11 +117,217 @@ export class NetworkSimulator {
     this.speed = 1.0;
     this.injectError = false;
     this.simTimeMs = 0;
+    this.runId = 0;
 
-    // Active animated tasks
+    this.offlineNodes = new Set();
+    this.activeNodes = new Set();
     this.movers = [];
     this.timers = [];
     this.state = {};
+  }
+
+  /**
+   * BFS shortest path avoiding offline nodes.
+   * If preferAlternate is true, tries R2/R4 ordering first.
+   */
+  findPath(start, end, preferAlternate = false) {
+    if (this.offlineNodes.has(start) || this.offlineNodes.has(end)) return null;
+    const queue = [[start]];
+    const visited = new Set([start]);
+
+    while (queue.length > 0) {
+      const path = queue.shift();
+      const curr = path[path.length - 1];
+      if (curr === end) return path;
+
+      let neighbors = [...(ADJACENCY[curr] || [])];
+      if (preferAlternate) neighbors.reverse();
+
+      for (const next of neighbors) {
+        if (!visited.has(next) && !this.offlineNodes.has(next)) {
+          visited.add(next);
+          queue.push([...path, next]);
+        }
+      }
+    }
+    return null;
+  }
+
+  isNodeInUse(nodeId) {
+    if (!this.running) return false;
+    if (this.activeNodes.has(nodeId)) return true;
+    return this.movers.some((m) => m.from === nodeId || m.to === nodeId);
+  }
+
+  toggleNode(nodeId) {
+    if (nodeId === 'A' || nodeId === 'B') return;
+
+    const turningOff = !this.offlineNodes.has(nodeId);
+    if (!turningOff) {
+      // Power ON (normal sound + animation)
+      this.offlineNodes.delete(nodeId);
+      this.sound.playPowerOn();
+      this.scene3d.setNodeOffline(nodeId, false, false);
+      this._log(`Nodo ${nodeId} encendido y disponible.`, 'ok');
+      return;
+    }
+
+    // Power OFF: check if active right now!
+    const wasActive = this.isNodeInUse(nodeId);
+    this.offlineNodes.add(nodeId);
+
+    if (wasActive) {
+      // CRASH: dramatic failure sound + shockwave + shake
+      this.sound.playNodeCrash();
+      this.scene3d.setNodeOffline(nodeId, true, true);
+      this._handleActiveNodeCrash(nodeId);
+    } else {
+      // IDLE: normal subtle power-off sound + smooth dim
+      this.sound.playPowerOff();
+      this.scene3d.setNodeOffline(nodeId, true, false);
+      this._log(`Nodo ${nodeId} apagado (en reposo).`);
+    }
+  }
+
+  _destroyMoversTouching(nodeId) {
+    let destroyed = 0;
+    for (let i = this.movers.length - 1; i >= 0; i--) {
+      const m = this.movers[i];
+      if (m.from === nodeId || m.to === nodeId) {
+        this.scene3d.spawnBurst(m.mesh.position.clone(), 0xdc2626);
+        this.scene3d.removeEntityMesh(m.mesh);
+        this.movers.splice(i, 1);
+        destroyed++;
+      }
+    }
+    return destroyed;
+  }
+
+  _clearLinkHighlights() {
+    LINK_DEFS.forEach(([a, b]) => {
+      if (!this.offlineNodes.has(a) && !this.offlineNodes.has(b)) {
+        this.scene3d.setLinkState(a, b, { color: 0xcbd5e1, glow: 0, opacity: 0.72, scale: 1 });
+      }
+    });
+    ['A', 'R1', 'R2', 'R3', 'R4', 'B'].forEach((id) => {
+      if (!this.offlineNodes.has(id)) {
+        this.scene3d.setNodeAccent(id, 0x94a3b8, 0.12);
+        this.scene3d.setNodeBuffer(id, 0);
+        this.scene3d.setNodeStatus(id, '');
+      }
+    });
+  }
+
+  _abortWithOutage(phaseMsg, logMsg) {
+    this.runId++;
+    this.running = false;
+    this.paused = false;
+    this.completed = false;
+    this.activeNodes.clear();
+    this.timers = [];
+    this.movers.forEach((m) => this.scene3d.removeEntityMesh(m.mesh));
+    this.movers = [];
+    this._clearLinkHighlights();
+    this.cb.onPhase?.(phaseMsg, 'error');
+    this._log(logMsg, 'err');
+    this.cb.onComplete?.();
+  }
+
+  _handleActiveNodeCrash(nodeId) {
+    this._destroyMoversTouching(nodeId);
+    this.activeNodes.delete(nodeId);
+
+    if (this.mode === 'circuit') {
+      // Real-world Circuit Switching: physical dedicated path drops completely!
+      this._abortWithOutage(
+        `¡Circuito cortado! Falla en ${nodeId}`,
+        `FALLA CRÍTICA en ${nodeId}: el circuito físico dedicado se ha interrumpido. Debes iniciar una nueva llamada.`
+      );
+      return;
+    }
+
+    if (this.mode === 'storeForward') {
+      // Dynamic datagram rerouting for any affected or pending packets
+      this._log(`¡FALLO en ${nodeId}! Routers recalculan ruta dinámica para paquetes afectados.`, 'err');
+      const altPath = this.findPath('A', 'B');
+      if (!altPath) {
+        this._abortWithOutage(
+          'Red particionada · Sin ruta disponible',
+          `Al caer ${nodeId} no queda ningún camino activo entre Host A y Host B.`
+        );
+        return;
+      }
+      // Re-dispatch any packets that were on/using the crashed node
+      const st = this.state;
+      if (st.onCrash) st.onCrash(nodeId);
+      return;
+    }
+
+    if (this.mode === 'x25') {
+      // Virtual Circuit breaks (CLEAR) -> renegotiate a new VC on healthy path!
+      const st = this.state;
+      this.runId++;
+      this.timers = [];
+      this.movers.forEach((m) => this.scene3d.removeEntityMesh(m.mesh));
+      this.movers = [];
+      this.activeNodes.clear();
+      this._clearLinkHighlights();
+
+      const newPath = this.findPath('A', 'B');
+      if (!newPath) {
+        this._abortWithOutage(
+          'CV X.25 caído · Sin ruta disponible',
+          `Fallo en ${nodeId} rompió el Circuito Virtual y no hay ruta alternativa hacia Host B.`
+        );
+        return;
+      }
+      this._log(`CLEAR INDICATION: fallo en ${nodeId} rompió el CV X.25. Renegociando por ${newPath.join('→')}...`, 'err');
+      this._startX25(st.delivered || 0, newPath);
+      return;
+    }
+
+    if (this.mode === 'frameRelay') {
+      const st = this.state;
+      this.runId++;
+      this.timers = [];
+      this.movers.forEach((m) => this.scene3d.removeEntityMesh(m.mesh));
+      this.movers = [];
+      this.activeNodes.clear();
+      this._clearLinkHighlights();
+
+      const newPath = this.findPath('A', 'B');
+      if (!newPath) {
+        this._abortWithOutage(
+          'Fallo de PVC · Sin ruta Frame Relay',
+          `Fallo en switch ${nodeId}: PVC DLCI caído y sin ruta de respaldo.`
+        );
+        return;
+      }
+      this._log(`Fallo en switch ${nodeId}: tramas perdidas. Conmutando a PVC respaldo DLCI 204 (${newPath.join('→')}).`, 'err');
+      this._startFrameRelay(st.delivered || 0, newPath, 'DLCI 204');
+      return;
+    }
+
+    if (this.mode === 'atm') {
+      const st = this.state;
+      this.runId++;
+      this.timers = [];
+      this.movers.forEach((m) => this.scene3d.removeEntityMesh(m.mesh));
+      this.movers = [];
+      this.activeNodes.clear();
+      this._clearLinkHighlights();
+
+      const newPath = this.findPath('A', 'B');
+      if (!newPath) {
+        this._abortWithOutage(
+          'Fallo VPI/VCI · Sin ruta ATM',
+          `Fallo en switch ATM ${nodeId}: sin ruta virtual disponible hacia Host B.`
+        );
+        return;
+      }
+      this._log(`Fallo en Switch ATM ${nodeId}: protección PNNI conmuta celdas restantes a ${newPath.join('→')}.`, 'err');
+      this._startATM(st.delivered || 0, st.dropped || 0, newPath);
+    }
   }
 
   setMode(mode) {
@@ -135,10 +353,12 @@ export class NetworkSimulator {
   }
 
   reset() {
+    this.runId++;
     this.running = false;
     this.paused = false;
     this.completed = false;
     this.simTimeMs = 0;
+    this.activeNodes.clear();
     this.movers = [];
     this.timers = [];
     this.state = {};
@@ -150,19 +370,38 @@ export class NetworkSimulator {
 
   start() {
     this.reset();
+
+    // Check connectivity before starting
+    const initialPath = this.findPath('A', 'B');
+    if (!initialPath) {
+      this.sound.playError();
+      this.cb.onPhase?.('Sin ruta disponible · Enciende algún nodo', 'error');
+      this._log('No existe un camino activo entre Host A y Host B. Haz clic en un nodo apagado para encenderlo.', 'err');
+      this.cb.onComplete?.();
+      return;
+    }
+
     this.running = true;
     this.paused = false;
     this.completed = false;
 
-    if (this.mode === 'circuit') this._startCircuit();
+    if (this.mode === 'circuit') this._startCircuit(initialPath);
     else if (this.mode === 'storeForward') this._startStoreForward();
-    else if (this.mode === 'x25') this._startX25();
-    else if (this.mode === 'frameRelay') this._startFrameRelay();
-    else if (this.mode === 'atm') this._startATM();
+    else if (this.mode === 'x25') this._startX25(0, initialPath);
+    else if (this.mode === 'frameRelay') this._startFrameRelay(0, initialPath, 'DLCI 102');
+    else if (this.mode === 'atm') this._startATM(0, 0, initialPath);
   }
 
-  _schedule(delaySec, fn) {
-    this.timers.push({ remaining: delaySec, fn });
+  _schedule(delaySec, fn, ownerNode = null) {
+    const rid = this.runId;
+    this.timers.push({
+      remaining: delaySec,
+      ownerNode,
+      fn: () => {
+        if (rid !== this.runId) return;
+        fn();
+      },
+    });
   }
 
   _move({
@@ -177,6 +416,7 @@ export class NetworkSimulator {
     onArrive = null,
     yOffset = 0,
   }) {
+    const rid = this.runId;
     const mesh = this.scene3d.createEntityMesh(kind, { color, headerColor });
     const startPos = this.scene3d.getNodePosition(from);
     const endPos = this.scene3d.getNodePosition(to);
@@ -186,6 +426,9 @@ export class NetworkSimulator {
     this.scene3d.orientAlong(mesh, startPos, endPos);
 
     const mover = {
+      rid,
+      from,
+      to,
       mesh,
       startPos,
       endPos,
@@ -194,7 +437,10 @@ export class NetworkSimulator {
       corruptAt,
       corrupted: false,
       onCorrupt,
-      onArrive,
+      onArrive: () => {
+        if (rid !== this.runId) return;
+        onArrive?.();
+      },
     };
     this.movers.push(mover);
     return mover;
@@ -210,7 +456,11 @@ export class NetworkSimulator {
         scale,
       });
     }
-    path.forEach((n) => this.scene3d.setNodeAccent(n, colorHex, 0.45));
+    path.forEach((n) => {
+      if (!this.offlineNodes.has(n)) {
+        this.scene3d.setNodeAccent(n, colorHex, 0.45);
+      }
+    });
   }
 
   _log(text, type = 'info') {
@@ -220,6 +470,7 @@ export class NetworkSimulator {
   _finish(summaryText) {
     this.running = false;
     this.completed = true;
+    this.activeNodes.clear();
     this.sound.playComplete();
     this.cb.onPhase?.(summaryText, 'done');
     this.cb.onComplete?.();
@@ -228,18 +479,17 @@ export class NetworkSimulator {
   // =========================================================================
   // 1. CONMUTACIÓN DE CIRCUITOS
   // =========================================================================
-  _startCircuit() {
-    const path = ['A', 'R1', 'R3', 'B'];
+  _startCircuit(path) {
     const blue = 0x2563eb;
     const cyan = 0x0ea5e9;
+    path.forEach((n) => this.activeNodes.add(n));
 
-    this.cb.onPhase?.('Fase 1/3: Estableciendo circuito dedicado...', 'running');
-    this._log('Host A envía señal CALL SETUP hacia Host B.');
+    this.cb.onPhase?.(`Fase 1/3: Estableciendo circuito (${path.join('→')})...`, 'running');
+    this._log(`Host A envía señal CALL SETUP por ruta disponible ${path.join('→')}.`);
     this.sound.playSetup();
     this.scene3d.setNodeAccent('A', blue, 0.5);
     this.scene3d.setNodeStatus('A', 'CALL SETUP', 'ok');
 
-    // Step through setup hops
     const sendSetupHop = (idx) => {
       const from = path[idx];
       const to = path[idx + 1];
@@ -293,10 +543,9 @@ export class NetworkSimulator {
 
     const startDataStream = () => {
       this.cb.onPhase?.('Fase 2/3: Transferencia continua sin buffering', 'running');
-      this._log('Circuito establecido (A→R1→R3→B). Flujo continuo activo.', 'ok');
+      this._log(`Circuito establecido (${path.join('→')}). Flujo continuo activo.`, 'ok');
       this.scene3d.setNodeStatus('A', 'TRANSMITIENDO', 'ok');
-      this.scene3d.setNodeStatus('R1', 'PASO DIRECTO', 'ok');
-      this.scene3d.setNodeStatus('R3', 'PASO DIRECTO', 'ok');
+      path.slice(1, -1).forEach((mid) => this.scene3d.setNodeStatus(mid, 'PASO DIRECTO', 'ok'));
       this.scene3d.setNodeStatus('B', 'RECIBIENDO', 'ok');
 
       const totalPulses = 10;
@@ -367,27 +616,43 @@ export class NetworkSimulator {
   }
 
   // =========================================================================
-  // 2. ENTRAMADO STORE & FORWARD
+  // 2. ENTRAMADO STORE & FORWARD (Enrutamiento dinámico por salto)
   // =========================================================================
   _startStoreForward() {
     const amber = 0xd97706;
+    const total = 3;
+    let delivered = 0;
+
     const packets = [
-      { id: 'P1', path: ['A', 'R1', 'R3', 'B'], delay: 0, willCorrupt: false },
-      { id: 'P2', path: ['A', 'R2', 'R4', 'B'], delay: 0.85, willCorrupt: this.injectError },
-      { id: 'P3', path: ['A', 'R1', 'R3', 'B'], delay: 1.9, willCorrupt: false },
+      { id: 'P1', preferAlt: false, delay: 0, willCorrupt: false, status: 'pending', currentNode: 'A' },
+      { id: 'P2', preferAlt: true, delay: 0.85, willCorrupt: this.injectError, status: 'pending', currentNode: 'A' },
+      { id: 'P3', preferAlt: false, delay: 1.9, willCorrupt: false, status: 'pending', currentNode: 'A' },
     ];
 
-    let delivered = 0;
-    const total = packets.length;
-
     this.cb.onPhase?.('Transmitiendo paquetes con almacenamiento completo', 'running');
-    this._log('Host A segmenta el mensaje en 3 paquetes independientes.');
+    this._log('Host A segmenta el mensaje en 3 paquetes con enrutamiento independiente.');
     this.scene3d.setNodeAccent('A', amber, 0.45);
 
-    const sendPacketHop = (pkt, hopIdx) => {
-      const from = pkt.path[hopIdx];
-      const to = pkt.path[hopIdx + 1];
-      const isCorruptHop = pkt.willCorrupt && hopIdx === 1;
+    const launchFrom = (pkt, currNode) => {
+      if (pkt.status === 'done') return;
+      const dynPath = this.findPath(currNode, 'B', pkt.preferAlt);
+      if (!dynPath || dynPath.length < 2) {
+        this._abortWithOutage(
+          'Red particionada · Sin ruta disponible',
+          `${pkt.id} no encuentra ningún camino activo hacia Host B.`
+        );
+        return;
+      }
+
+      const from = dynPath[0];
+      const to = dynPath[1];
+      pkt.currentNode = from;
+      pkt.nextNode = to;
+      pkt.status = 'transit';
+      this.activeNodes.add(from);
+      this.activeNodes.add(to);
+
+      const isCorruptHop = pkt.willCorrupt && from !== 'A' && to !== 'B';
 
       this.scene3d.setLinkState(from, to, {
         color: amber,
@@ -408,15 +673,20 @@ export class NetworkSimulator {
         corruptAt: isCorruptHop ? 0.52 : null,
         onCorrupt: (mesh) => {
           corrupted = true;
+          pkt.willCorrupt = false;
           mesh.children[0].material.color.setHex(0xdc2626);
           mesh.children[0].material.emissive.setHex(0xdc2626);
           this.sound.playError();
           this._log(`¡Ruido en enlace ${from}→${to}! Bits alterados en ${pkt.id}.`, 'err');
         },
         onArrive: () => {
-          this.scene3d.setLinkState(from, to, { color: 0xcbd5e1, glow: 0, opacity: 0.72, scale: 1 });
+          if (!this.offlineNodes.has(from) && !this.offlineNodes.has(to)) {
+            this.scene3d.setLinkState(from, to, { color: 0xcbd5e1, glow: 0, opacity: 0.72, scale: 1 });
+          }
+          if (this.offlineNodes.has(to)) return;
 
           if (to === 'B') {
+            pkt.status = 'done';
             delivered++;
             this.sound.playForward();
             this.scene3d.setNodeAccent('B', 0x059669, 0.45);
@@ -432,7 +702,10 @@ export class NetworkSimulator {
             return;
           }
 
-          // Intermediate router: STORE phase (fill 3D buffer 0% -> 100%)
+          // STORE phase in router `to`
+          pkt.currentNode = to;
+          pkt.nextNode = null;
+          pkt.status = 'buffering';
           this.sound.playStore();
           this.scene3d.setNodeAccent(to, amber, 0.5);
           this._log(`${to} recibe ${pkt.id} completo en su buffer antes de reenviar.`);
@@ -440,48 +713,83 @@ export class NetworkSimulator {
           const storeDuration = 1.05;
           const steps = 6;
           for (let s = 1; s <= steps; s++) {
-            this._schedule((storeDuration / steps) * s, () => {
-              const ratio = s / steps;
-              this.scene3d.setNodeBuffer(to, ratio, corrupted ? 0xdc2626 : amber);
-              this.scene3d.setNodeStatus(to, `BUFFER ${Math.round(ratio * 100)}%`, corrupted ? 'err' : 'storing');
-            });
+            this._schedule(
+              (storeDuration / steps) * s,
+              () => {
+                if (this.offlineNodes.has(to)) return;
+                const ratio = s / steps;
+                this.scene3d.setNodeBuffer(to, ratio, corrupted ? 0xdc2626 : amber);
+                this.scene3d.setNodeStatus(to, `BUFFER ${Math.round(ratio * 100)}%`, corrupted ? 'err' : 'storing');
+              },
+              to
+            );
           }
 
-          this._schedule(storeDuration + 0.15, () => {
-            if (corrupted) {
-              this.scene3d.spawnBurst(this.scene3d.getNodePosition(to), 0xdc2626);
-              this.scene3d.setNodeBuffer(to, 0);
-              this.scene3d.setNodeAccent(to, 0xdc2626, 0.5);
-              this.scene3d.setNodeStatus(to, 'CRC ERROR ✕', 'err');
-              this.sound.playError();
-              this._log(`${to} detecta CRC inválido en ${pkt.id} y lo descarta. Reenviando copia desde A.`, 'err');
-
-              this._schedule(0.75, () => {
-                this.scene3d.setNodeStatus(to, '');
-                this.scene3d.setNodeAccent(to, 0x94a3b8, 0.12);
-                const retryPkt = { ...pkt, id: `${pkt.id}*`, willCorrupt: false };
-                sendPacketHop(retryPkt, 0);
-              });
-            } else {
-              this.scene3d.setNodeStatus(to, 'CRC OK → ENVÍA', 'ok');
-              this.scene3d.setNodeAccent(to, 0x059669, 0.45);
-              this.sound.playForward();
-
-              this._schedule(0.28, () => {
+          this._schedule(
+            storeDuration + 0.15,
+            () => {
+              if (this.offlineNodes.has(to)) return;
+              if (corrupted) {
+                this.scene3d.spawnBurst(this.scene3d.getNodePosition(to), 0xdc2626);
                 this.scene3d.setNodeBuffer(to, 0);
-                this.scene3d.setNodeStatus(to, '');
-                sendPacketHop(pkt, hopIdx + 1);
-              });
-            }
-          });
+                this.scene3d.setNodeAccent(to, 0xdc2626, 0.5);
+                this.scene3d.setNodeStatus(to, 'CRC ERROR ✕', 'err');
+                this.sound.playError();
+                this._log(`${to} detecta CRC inválido en ${pkt.id} y lo descarta. Reenviando desde A.`, 'err');
+
+                this._schedule(0.75, () => {
+                  if (!this.offlineNodes.has(to)) {
+                    this.scene3d.setNodeStatus(to, '');
+                    this.scene3d.setNodeAccent(to, 0x94a3b8, 0.12);
+                  }
+                  pkt.id = `${pkt.id}*`;
+                  launchFrom(pkt, 'A');
+                });
+              } else {
+                this.scene3d.setNodeStatus(to, 'CRC OK → ENVÍA', 'ok');
+                this.scene3d.setNodeAccent(to, 0x059669, 0.45);
+                this.sound.playForward();
+
+                this._schedule(
+                  0.28,
+                  () => {
+                    if (this.offlineNodes.has(to)) return;
+                    this.scene3d.setNodeBuffer(to, 0);
+                    this.scene3d.setNodeStatus(to, '');
+                    launchFrom(pkt, to);
+                  },
+                  to
+                );
+              }
+            },
+            to
+          );
         },
+      });
+    };
+
+    // Crash recovery callback for Store & Forward
+    this.state.onCrash = (crashedNode) => {
+      // Cancel buffered timers belonging to the crashed router
+      this.timers = this.timers.filter((t) => t.ownerNode !== crashedNode);
+
+      // Re-route any packet that was lost inside or heading to/from crashedNode
+      packets.forEach((pkt) => {
+        if (pkt.status !== 'done' && (pkt.currentNode === crashedNode || pkt.nextNode === crashedNode)) {
+          pkt.id = pkt.id.endsWith('*') ? pkt.id : `${pkt.id}*`;
+          this._log(`${pkt.id} perdido por caída de ${crashedNode}. Reenviando por ruta alternativa desde A.`, 'warn');
+          this._schedule(0.5, () => launchFrom(pkt, 'A'));
+        }
       });
     };
 
     packets.forEach((pkt) => {
       this._schedule(pkt.delay, () => {
-        this._log(`Host A inyecta ${pkt.id} hacia ${pkt.path[1]}.`);
-        sendPacketHop(pkt, 0);
+        const previewPath = this.findPath('A', 'B', pkt.preferAlt);
+        if (previewPath) {
+          this._log(`Host A inyecta ${pkt.id} hacia ${previewPath[1]}.`);
+        }
+        launchFrom(pkt, 'A');
       });
     });
   }
@@ -489,50 +797,62 @@ export class NetworkSimulator {
   // =========================================================================
   // 3. CONMUTACIÓN DE PAQUETES X.25
   // =========================================================================
-  _startX25() {
-    const path = ['A', 'R1', 'R3', 'B'];
+  _startX25(alreadyDelivered = 0, path = null) {
+    const usePath = path || this.findPath('A', 'B');
+    if (!usePath) {
+      this._abortWithOutage('CV X.25 caído · Sin ruta disponible', 'No hay ruta activa para establecer el CV X.25.');
+      return;
+    }
+
     const green = 0x059669;
     const totalPackets = 3;
-    let delivered = 0;
+    let delivered = alreadyDelivered;
+    this.state = { delivered };
+    usePath.forEach((n) => this.activeNodes.add(n));
 
-    this.cb.onPhase?.('Estableciendo Circuito Virtual X.25...', 'running');
-    this._log('Host A envía CALL REQUEST (Circuito Virtual X.25).');
+    this.cb.onPhase?.(`Estableciendo Circuito Virtual X.25 (${usePath.join('→')})...`, 'running');
+    this._log(`Host A envía CALL REQUEST por ${usePath.join('→')}.`);
     this.sound.playSetup();
 
     const setupHop = (idx) => {
       this._move({
         kind: 'signal',
         color: green,
-        from: path[idx],
-        to: path[idx + 1],
+        from: usePath[idx],
+        to: usePath[idx + 1],
         duration: 0.45,
         onArrive: () => {
-          this.scene3d.setLinkState(path[idx], path[idx + 1], {
+          this.scene3d.setLinkState(usePath[idx], usePath[idx + 1], {
             color: green,
             emissive: green,
             glow: 0.18,
             opacity: 0.9,
             scale: 1.3,
           });
-          this.scene3d.setNodeAccent(path[idx + 1], green, 0.4);
-          if (idx + 1 < path.length - 1) {
+          this.scene3d.setNodeAccent(usePath[idx + 1], green, 0.4);
+          if (idx + 1 < usePath.length - 1) {
             setupHop(idx + 1);
           } else {
-            this._log('Circuito Virtual X.25 activo. Iniciando envío con ACK salto a salto.', 'ok');
+            this._log(`Circuito Virtual X.25 activo (${usePath.join('→')}). Control ACK salto a salto.`, 'ok');
             this.cb.onPhase?.('X.25: Control de errores LAPB salto a salto', 'running');
-            sendPacket(1, this.injectError);
+            sendPacket(delivered + 1, this.injectError);
           }
         },
       });
     };
 
     const sendPacket = (pktNum, allowError) => {
+      if (pktNum > totalPackets) {
+        this._finish('X.25 completado · 100% confiable salto a salto');
+        return;
+      }
+
       const willCorrupt = allowError && pktNum === 2;
       let errorDone = false;
 
       const doHop = (hopIdx) => {
-        const from = path[hopIdx];
-        const to = path[hopIdx + 1];
+        const from = usePath[hopIdx];
+        const to = usePath[hopIdx + 1];
         const corruptThis = willCorrupt && !errorDone && hopIdx === 1;
 
         this._log(`X.25 Paquete #${pktNum}: ${from} → ${to}`);
@@ -563,7 +883,6 @@ export class NetworkSimulator {
               this.scene3d.setNodeBuffer(to, 0);
 
               if (isCorrupted) {
-                // Hop-by-hop REJ / NACK back to previous node!
                 this.scene3d.spawnBurst(this.scene3d.getNodePosition(to), 0xdc2626);
                 this._log(`${to} envía REJ (NACK) a ${from} solicitando retransmisión local.`, 'err');
                 this._move({
@@ -579,14 +898,13 @@ export class NetworkSimulator {
                     this._schedule(0.4, () => {
                       this.scene3d.setNodeStatus(from, '');
                       this.scene3d.setNodeStatus(to, '');
-                      doHop(hopIdx); // Local hop retransmission!
+                      doHop(hopIdx);
                     });
                   },
                 });
                 return;
               }
 
-              // Hop-by-hop ACK back to previous node
               this.scene3d.setNodeStatus(to, 'ENVÍA ACK ✓', 'ok');
               this.sound.playAck();
               this._log(`${to} valida Paquete #${pktNum} y envía ACK a ${from}.`, 'ok');
@@ -599,10 +917,11 @@ export class NetworkSimulator {
                 duration: 0.48,
                 onArrive: () => {
                   this.scene3d.setNodeStatus(to, '');
-                  if (hopIdx + 1 < path.length - 1) {
+                  if (hopIdx + 1 < usePath.length - 1) {
                     doHop(hopIdx + 1);
                   } else {
                     delivered++;
+                    this.state.delivered = delivered;
                     this.scene3d.setNodeStatus('B', `X.25 ${delivered}/${totalPackets}`, 'ok');
                     this.cb.onMetrics?.({
                       timeMs: this.simTimeMs,
@@ -630,25 +949,32 @@ export class NetworkSimulator {
   // =========================================================================
   // 4. FRAME RELAY (DLCI)
   // =========================================================================
-  _startFrameRelay() {
-    const path = ['A', 'R1', 'R3', 'B'];
+  _startFrameRelay(alreadyDelivered = 0, path = null, dlciName = 'DLCI 102') {
+    const usePath = path || this.findPath('A', 'B');
+    if (!usePath) {
+      this._abortWithOutage('Fallo de PVC · Sin ruta Frame Relay', 'No hay ruta disponible para el PVC Frame Relay.');
+      return;
+    }
+
     const orange = 0xea580c;
     const totalFrames = 4;
-    let delivered = 0;
+    let delivered = alreadyDelivered;
     let droppedFrameId = null;
+    this.state = { delivered };
+    usePath.forEach((n) => this.activeNodes.add(n));
 
-    this._highlightPath(path, orange, 0.16, 1.25);
-    this.cb.onPhase?.('Frame Relay: Reenvío rápido por DLCI 102 sin ACK', 'running');
-    this._log('PVC DLCI 102 activo (A→R1→R3→B). Sin confirmaciones intermedias.');
+    this._highlightPath(usePath, orange, 0.16, 1.25);
+    this.cb.onPhase?.(`Frame Relay: Reenvío rápido por ${dlciName} sin ACK`, 'running');
+    this._log(`PVC ${dlciName} activo (${usePath.join('→')}). Sin confirmaciones intermedias.`);
     this.sound.playSetup();
 
     const sendFrame = (frameNum, isRetransmit = false) => {
       const label = isRetransmit ? `F${frameNum}*` : `F${frameNum}`;
-      const willCorrupt = this.injectError && !isRetransmit && frameNum === 2;
+      const willCorrupt = this.injectError && !isRetransmit && frameNum === 2 && alreadyDelivered === 0;
 
       const hop = (hopIdx) => {
-        const from = path[hopIdx];
-        const to = path[hopIdx + 1];
+        const from = usePath[hopIdx];
+        const to = usePath[hopIdx + 1];
         let corrupted = false;
 
         this._move({
@@ -669,6 +995,7 @@ export class NetworkSimulator {
           onArrive: () => {
             if (to === 'B') {
               delivered++;
+              this.state.delivered = delivered;
               this.sound.playForward();
               this.scene3d.setNodeStatus('B', `DLCI ${delivered}/${totalFrames}`, 'ok');
               this._log(`Trama ${label} entregada en Host B.`, 'ok');
@@ -677,10 +1004,9 @@ export class NetworkSimulator {
                 deliveredText: `${Math.round((delivered / totalFrames) * 100)}%`,
               });
 
-              if (delivered === totalFrames) {
+              if (delivered >= totalFrames) {
                 this._finish('Frame Relay completado · Baja latencia');
               } else if (droppedFrameId !== null && delivered === totalFrames - 1 && !isRetransmit) {
-                // End-to-end upper-layer recovery!
                 this._schedule(0.45, () => {
                   this.cb.onPhase?.('Capa superior (extremo a extremo) recupera trama perdida', 'running');
                   this._log(`Host B detecta falta de F${droppedFrameId} y pide reenvío extremo a extremo a Host A.`, 'warn');
@@ -690,8 +1016,8 @@ export class NetworkSimulator {
                     this._move({
                       kind: 'ack',
                       color: 0xf59e0b,
-                      from: path[idx],
-                      to: path[idx - 1],
+                      from: usePath[idx],
+                      to: usePath[idx - 1],
                       duration: 0.34,
                       onArrive: () => {
                         if (idx - 1 > 0) e2eBack(idx - 1);
@@ -702,13 +1028,12 @@ export class NetworkSimulator {
                       },
                     });
                   };
-                  e2eBack(path.length - 1);
+                  e2eBack(usePath.length - 1);
                 });
               }
               return;
             }
 
-            // Fast switch forwarding (no buffering delay, no hop-by-hop ACK)
             if (corrupted) {
               droppedFrameId = frameNum;
               this.scene3d.spawnBurst(this.scene3d.getNodePosition(to), 0xdc2626);
@@ -719,7 +1044,7 @@ export class NetworkSimulator {
               return;
             }
 
-            this.scene3d.setNodeStatus(to, 'DLCI 102 →', 'storing');
+            this.scene3d.setNodeStatus(to, `${dlciName} →`, 'storing');
             this.sound.playForward();
             this._schedule(0.14, () => {
               this.scene3d.setNodeStatus(to, '');
@@ -732,9 +1057,10 @@ export class NetworkSimulator {
       hop(0);
     };
 
-    for (let f = 1; f <= totalFrames; f++) {
-      this._schedule((f - 1) * 0.55, () => {
-        this._log(`Host A envía trama F${f} (DLCI 102).`);
+    const startFrame = alreadyDelivered + 1;
+    for (let f = startFrame; f <= totalFrames; f++) {
+      this._schedule((f - startFrame) * 0.55, () => {
+        this._log(`Host A envía trama F${f} (${dlciName}).`);
         sendFrame(f, false);
       });
     }
@@ -743,62 +1069,80 @@ export class NetworkSimulator {
   // =========================================================================
   // 5. CONMUTACIÓN DE CELDAS ATM (53 BYTES)
   // =========================================================================
-  _startATM() {
-    const mainPath = ['A', 'R1', 'R3', 'B'];
-    const muxPath = ['R2', 'R3', 'R4'];
+  _startATM(alreadyDelivered = 0, alreadyDropped = 0, path = null) {
+    const mainPath = path || this.findPath('A', 'B');
+    if (!mainPath) {
+      this._abortWithOutage('Fallo VPI/VCI · Sin ruta ATM', 'Sin ruta virtual ATM disponible.');
+      return;
+    }
+
     const violet = 0x7c3aed;
     const cyan = 0x06b6d4;
     const totalCells = 10;
-    let delivered = 0;
-    let dropped = 0;
+    let delivered = alreadyDelivered;
+    let dropped = alreadyDropped;
+    this.state = { delivered, dropped };
+    mainPath.forEach((n) => this.activeNodes.add(n));
 
     this._highlightPath(mainPath, violet, 0.22, 1.35);
-    this.scene3d.setLinkState('R2', 'R3', { color: cyan, emissive: cyan, glow: 0.1, opacity: 0.8, scale: 1.1 });
-    this.scene3d.setLinkState('R3', 'R4', { color: cyan, emissive: cyan, glow: 0.1, opacity: 0.8, scale: 1.1 });
 
-    this.cb.onPhase?.('ATM: Segmentación en celdas fijas de 53 bytes', 'running');
-    this._log('Host A segmenta el tráfico en 10 celdas uniformes de 53 bytes (5B + 48B).');
-    this.scene3d.setNodeStatus('A', '53B · VPI 1/VCI 32', 'atm');
-    this.scene3d.setNodeStatus('R1', 'HW SWITCH', 'atm');
-    this.scene3d.setNodeStatus('R3', 'MUX VPI/VCI', 'atm');
-    this.sound.playSetup();
-
-    // Background multiplexed cells to demonstrate statistical multiplexing
-    for (let m = 0; m < 4; m++) {
-      this._schedule(0.35 + m * 0.62, () => {
-        const moveMux = (idx) => {
-          this._move({
-            kind: 'cell',
-            color: cyan,
-            headerColor: 0x155e75,
-            from: muxPath[idx],
-            to: muxPath[idx + 1],
-            duration: 0.44,
-            yOffset: 0.22,
-            onArrive: () => {
-              if (idx + 1 < muxPath.length - 1) moveMux(idx + 1);
-            },
-          });
-        };
-        moveMux(0);
-      });
+    // Optional background multiplexed cells only if R2, R3, R4 are online
+    const muxPath = ['R2', 'R3', 'R4'];
+    const muxAvailable = muxPath.every((n) => !this.offlineNodes.has(n));
+    if (muxAvailable) {
+      this.scene3d.setLinkState('R2', 'R3', { color: cyan, emissive: cyan, glow: 0.1, opacity: 0.8, scale: 1.1 });
+      this.scene3d.setLinkState('R3', 'R4', { color: cyan, emissive: cyan, glow: 0.1, opacity: 0.8, scale: 1.1 });
+      for (let m = 0; m < 4; m++) {
+        this._schedule(0.35 + m * 0.62, () => {
+          const moveMux = (idx) => {
+            if (this.offlineNodes.has(muxPath[idx]) || this.offlineNodes.has(muxPath[idx + 1])) return;
+            this._move({
+              kind: 'cell',
+              color: cyan,
+              headerColor: 0x155e75,
+              from: muxPath[idx],
+              to: muxPath[idx + 1],
+              duration: 0.44,
+              yOffset: 0.22,
+              onArrive: () => {
+                if (idx + 1 < muxPath.length - 1) moveMux(idx + 1);
+              },
+            });
+          };
+          moveMux(0);
+        });
+      }
     }
 
+    this.cb.onPhase?.(`ATM: Celdas fijas de 53 bytes (${mainPath.join('→')})`, 'running');
+    if (alreadyDelivered === 0) {
+      this._log(`Host A segmenta el tráfico en 10 celdas uniformes de 53B por ${mainPath.join('→')}.`);
+    }
+    this.scene3d.setNodeStatus('A', '53B · VPI 1/VCI 32', 'atm');
+    mainPath.slice(1, -1).forEach((mid) => this.scene3d.setNodeStatus(mid, 'HW SWITCH', 'atm'));
+    this.sound.playSetup();
+
     const checkDone = () => {
-      if (delivered + dropped === totalCells) {
+      if (delivered + dropped >= totalCells) {
         const pct = Math.round((delivered / totalCells) * 100);
         this.cb.onMetrics?.({ timeMs: this.simTimeMs, deliveredText: `${delivered}/${totalCells} (${pct}%)` });
         this._finish(
           dropped > 0
-            ? `ATM completado · ${delivered}/${totalCells} celdas (1 descartada por HEC)`
+            ? `ATM completado · ${delivered}/${totalCells} celdas (${dropped} descartada por HEC)`
             : 'ATM completado · Flujo determinista de 53 bytes'
         );
       }
     };
 
-    for (let c = 1; c <= totalCells; c++) {
-      this._schedule((c - 1) * 0.27, () => {
-        const willCorrupt = this.injectError && c === 5;
+    const startCell = delivered + dropped + 1;
+    if (startCell > totalCells) {
+      checkDone();
+      return;
+    }
+
+    for (let c = startCell; c <= totalCells; c++) {
+      this._schedule((c - startCell) * 0.27, () => {
+        const willCorrupt = this.injectError && c === 5 && alreadyDropped === 0;
         this.sound.playCell(c);
 
         const moveCell = (hopIdx) => {
@@ -824,6 +1168,7 @@ export class NetworkSimulator {
             onArrive: () => {
               if (to === 'B') {
                 delivered++;
+                this.state.delivered = delivered;
                 this.scene3d.setNodeStatus('B', `CELDAS ${delivered}/${totalCells}`, 'atm');
                 const pct = Math.round((delivered / totalCells) * 100);
                 this.cb.onMetrics?.({ timeMs: this.simTimeMs, deliveredText: `${delivered}/${totalCells} (${pct}%)` });
@@ -834,15 +1179,17 @@ export class NetworkSimulator {
 
               if (corrupted) {
                 dropped++;
+                this.state.dropped = dropped;
                 this.scene3d.spawnBurst(this.scene3d.getNodePosition(to), 0xdc2626);
                 this.scene3d.setNodeStatus(to, 'HEC ERR · DROP', 'err');
                 this._log(`${to} descarta Celda #${c} por fallo HEC sin detener el flujo.`, 'err');
-                this._schedule(0.7, () => this.scene3d.setNodeStatus(to, 'MUX VPI/VCI', 'atm'));
+                this._schedule(0.7, () => {
+                  if (!this.offlineNodes.has(to)) this.scene3d.setNodeStatus(to, 'HW SWITCH', 'atm');
+                });
                 checkDone();
                 return;
               }
 
-              // Ultra-fast deterministic hardware switching
               moveCell(hopIdx + 1);
             },
           });
@@ -860,9 +1207,8 @@ export class NetworkSimulator {
     if (!this.running || this.paused) return;
 
     const dt = Math.min(rawDt, 0.05) * this.speed;
-    this.simTimeMs += dt * 100; // scaled simulated ms for clear comparison
+    this.simTimeMs += dt * 100;
 
-    // Process scheduled timers
     for (let i = this.timers.length - 1; i >= 0; i--) {
       const t = this.timers[i];
       t.remaining -= dt;
@@ -872,7 +1218,6 @@ export class NetworkSimulator {
       }
     }
 
-    // Process active movers
     for (let i = this.movers.length - 1; i >= 0; i--) {
       const m = this.movers[i];
       m.elapsed += dt;

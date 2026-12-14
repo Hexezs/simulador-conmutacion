@@ -82,6 +82,38 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  transition: transform 0.15s ease, background 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+}
+
+.node-pill.interactive {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.node-pill.interactive:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  background: #ffffff;
+}
+
+.power-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22);
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.node-pill.offline {
+  background: rgba(226, 232, 240, 0.92);
+  color: var(--text-subtle);
+  border-color: rgba(100, 116, 139, 0.25);
+}
+
+.node-pill.offline .power-dot {
+  background: #94a3b8;
+  box-shadow: none;
 }
 
 .node-pill .node-role {
@@ -126,6 +158,11 @@ body {
 .node-status-tag.atm {
   background: rgba(124, 58, 237, 0.14);
   color: #6d28d9;
+}
+
+.node-status-tag.off {
+  background: rgba(100, 116, 139, 0.16);
+  color: #475569;
 }
 
 /* Glass Surface */

@@ -111,4 +111,23 @@ export class SoundEngine {
     this._tone({ freq: 659.25, duration: 0.2, type: 'sine', gain: 0.3, delay: 0.08 });
     this._tone({ freq: 783.99, duration: 0.32, type: 'sine', gain: 0.34, delay: 0.16 });
   }
+
+  playPowerOff() {
+    // Clean, gentle mechanical/electronic switch-off (idle node)
+    this._tone({ freq: 420, endFreq: 220, duration: 0.14, type: 'triangle', gain: 0.32, delay: 0 });
+    this._tone({ freq: 220, endFreq: 140, duration: 0.12, type: 'sine', gain: 0.22, delay: 0.06 });
+  }
+
+  playPowerOn() {
+    // Crisp, gentle power-up chime
+    this._tone({ freq: 280, endFreq: 480, duration: 0.12, type: 'triangle', gain: 0.28, delay: 0 });
+    this._tone({ freq: 587.33, duration: 0.14, type: 'sine', gain: 0.26, delay: 0.07 });
+  }
+
+  playNodeCrash() {
+    // Dramatic but clean power-down failure + alert when turning off an active node
+    this._tone({ freq: 340, endFreq: 72, duration: 0.38, type: 'sawtooth', gain: 0.34, delay: 0 });
+    this._tone({ freq: 210, endFreq: 85, duration: 0.32, type: 'square', gain: 0.18, delay: 0.05 });
+    this._tone({ freq: 165, endFreq: 110, duration: 0.22, type: 'triangle', gain: 0.36, delay: 0.24 });
+  }
 }

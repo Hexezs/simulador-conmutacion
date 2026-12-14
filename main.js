@@ -210,6 +210,12 @@ btnTogglePanel.addEventListener('click', () => {
 // Initialize default mode
 applyModeUI('circuit');
 
+// Click any intermediate node (3D mesh or floating pill) to power ON/OFF
+scene3d.onNodeClick = (nodeId) => {
+  sound.unlock();
+  simulator.toggleNode(nodeId);
+};
+
 // Animation Loop
 let lastTime = performance.now();
 function animate(now) {
