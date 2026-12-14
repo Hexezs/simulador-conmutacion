@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Conmutación de Redes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- 3D Viewport -->
+  <div id="canvas-container" aria-label="Escena 3D interactiva de conmutación de redes"></div>
+
+  <!-- Projected 3D Node Labels -->
+  <div id="labels-layer" aria-hidden="true"></div>
+
+  <!-- Top Navigation Bar -->
+  <header class="top-bar glass">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <div>
+        <h1>NetSwitch 3D</h1>
+        <p class="brand-sub">Simulador Interactivo de Conmutación</p>
+      </div>
+    </div>
+
+    <nav class="mode-tabs" role="tablist" aria-label="Técnicas de conmutación">
+      <button class="mode-tab active" data-mode="circuit" role="tab" aria-selected="true">
+        <span class="tab-dot" style="--dot: #2563EB"></span>
+        Circuitos
+      </button>
+      <button class="mode-tab" data-mode="storeForward" role="tab" aria-selected="false">
+        <span class="tab-dot" style="--dot: #D97706"></span>
+        Store &amp; Forward
+      </button>
+      <button class="mode-tab" data-mode="x25" role="tab" aria-selected="false">
+        <span class="tab-dot" style="--dot: #059669"></span>
+        X.25
+      </button>
+      <button class="mode-tab" data-mode="frameRelay" role="tab" aria-selected="false">
+        <span class="tab-dot" style="--dot: #EA580C"></span>
+        Frame Relay
+      </button>
+      <button class="mode-tab" data-mode="atm" role="tab" aria-selected="false">
+        <span class="tab-dot" style="--dot: #7C3AED"></span>
+        ATM (Celdas)
+      </button>
+    </nav>
+
+    <div class="top-actions">
+      <button id="btn-sound" class="icon-btn" title="Activar / silenciar sonido" aria-pressed="true">
+        <svg id="icon-sound-on" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <svg id="icon-sound-off" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <line x1="23" y1="9" x2="17" y2="15"></line>
+          <line x1="17" y1="9" x2="23" y2="15"></line>
+        </svg>
+        <span class="btn-label">Sonido</span>
+      </button>
+      <button id="btn-camera" class="icon-btn" title="Restablecer vista 3D">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+          <path d="M3 3v5h5"></path>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Right Info & Telemetry Panel -->
+  <aside class="info-panel glass" id="info-panel">
+    <div class="panel-header">
+      <div>
+        <span class="protocol-badge" id="protocol-badge">CAMINO DEDICADO</span>
+        <h2 id="protocol-title">Conmutación de Circuitos</h2>
+      </div>
+      <button id="btn-toggle-panel" class="icon-btn compact" title="Contraer o expandir panel" aria-expanded="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+    </div>
+
+    <div class="panel-body" id="panel-body">
+      <p class="protocol-desc" id="protocol-desc">
+        Reserva un canal físico exclusivo antes de transmitir. Los datos fluyen de forma continua sin almacenamiento intermedio hasta liberar el circuito.
+      </p>
+
+      <!-- Live Phase Banner -->
+      <div class="phase-box">
+        <span class="phase-indicator" id="phase-indicator"></span>
+        <div class="phase-text">
+          <span class="phase-label">Estado actual</span>
+          <strong id="phase-status">Listo para transmitir</strong>
+        </div>
+      </div>
+
+      <!-- Telemetry Grid -->
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <span class="metric-label">Unidad</span>
+          <span class="metric-value mono" id="metric-unit">Flujo continuo</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Control error</span>
+          <span class="metric-value" id="metric-error-ctrl">No aplica</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Tiempo sim.</span>
+          <span class="metric-value mono" id="metric-time">0.0 ms</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Entregado</span>
+          <span class="metric-value mono" id="metric-delivered">0%</span>
+        </div>
+      </div>
+
+      <!-- Visual Legend -->
+      <div class="legend" id="protocol-legend"></div>
+
+      <!-- Event Log -->
+      <div class="log-section">
+        <div class="log-header">
+          <span>Registro de eventos</span>
+          <span class="mono log-count" id="log-count">0</span>
+        </div>
+        <ul class="event-log" id="event-log">
+          <li class="log-empty">Presiona "Enviar datos" para iniciar la animación.</li>
+        </ul>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Bottom Floating Controls -->
+  <footer class="controls-dock glass">
+    <div class="dock-group">
+      <button id="btn-send" class="primary-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <polygon points="5 3 19 12 5 21 5 3"></polygon>
+        </svg>
+        <span id="btn-send-text">Enviar datos</span>
+      </button>
+      <button id="btn-pause" class="secondary-btn" disabled>
+        <svg id="icon-pause" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+          <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+        </svg>
+        <svg id="icon-resume" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+          <polygon points="5 3 19 12 5 21 5 3"></polygon>
+        </svg>
+        <span id="btn-pause-text">Pausar</span>
+      </button>
+      <button id="btn-reset" class="secondary-btn" title="Reiniciar simulación">
+        Reiniciar
+      </button>
+    </div>
+
+    <div class="dock-divider"></div>
+
+    <div class="dock-group speed-control">
+      <label for="speed-slider">Velocidad</label>
+      <input type="range" id="speed-slider" min="0.5" max="2.2" step="0.1" value="1.0" />
+      <span class="mono speed-val" id="speed-val">1.0×</span>
+    </div>
+
+    <div class="dock-divider" id="error-divider"></div>
+
+    <label class="toggle-control" id="error-toggle-wrap" title="Simular corrupción de bit en el enlace central">
+      <input type="checkbox" id="toggle-error" />
+      <span class="toggle-track">
+        <span class="toggle-thumb"></span>
+      </span>
+      <span class="toggle-label">Simular error en enlace</span>
+    </label>
+  </footer>
+
+  <!-- Subtle Hint -->
+  <div class="orbit-hint">Arrastra para rotar · Rueda para zoom</div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
